@@ -11,7 +11,7 @@ settings.hideOffline=settings.hideOffline===true;
 const apView=new PresenceView(), stationView=new PresenceView(),bleView=new PresenceView();
 settings.hideBleOffline=settings.hideBleOffline===true;
 let view='overview';
-const stagedSelection=new Map(),stagedBle=new Set();let selectedOnly=false,bleSelectedOnly=false;
+const stagedSelection=new Map(),stagedBle=new Set();let selectedOnly=false,bleSelectedOnly=false,stageAnchor=null;
 let bleSelected=new Set();try{bleSelected=new Set(JSON.parse(localStorage.getItem('marauder-ble-selected')||'[]').filter(x=>typeof x==='string').slice(0,1000));}catch{}
 let connectionModeSaving=false;let manualRefreshSaving=false;let telemetryChanging=false;let renderedMetric=null;let consoleOpen=false;const telemetryClient=crypto.randomUUID().replaceAll('-','');let leaseTimer=null;
 function applyTheme(){if(settings.theme==='system')delete document.documentElement.dataset.theme;else document.documentElement.dataset.theme=settings.theme;}
@@ -61,7 +61,7 @@ function validStations(){return (data?.stations||[]).filter(s=>/^[0-9a-f]{2}(:[0
 function knownStations(){return stationView.visible(validStations(),settings.hideOffline,s=>s.mac).filter(s=>!settings.hideUnnamed||namedDevice(s,'sta'));}
 function sortedAPs(){return apView.visible(data?.aps||[],settings.hideOffline,a=>a.bssid).filter(a=>!settings.hideUnnamed||namedDevice(a,'ap'));}
 function selectionInfo(kind,mac){return data?.selection?.[kind]?.[mac];}
-function selectionBadge(kind,mac){const s=selectionInfo(kind,mac);return `${s?`<span class="index-badge">${kind==='ap'?'AP':'STA'} #${s.index}</span>`:''}${s?.selected?'<span class="selected-badge">已选中</span>':''}`;}
+function selectionBadge(kind,mac){const s=selectionInfo(kind,mac);if(!s)return '';const pointed=s.devices?.length?`<span class="selected-badge">已指向 ${esc(s.devices.map(id=>String(id).slice(-8)).join(' · '))}</span>`:'';return `${s.index!=null?`<span class="index-badge">${kind==='ap'?'AP':'STA'} #${s.index}</span>`:''}${pointed||(s.selected?'<span class="selected-badge">已选中</span>':'')}`;}
 function renderVisibility(){
  const wlan=[...(data?.aps||[]).map(x=>[x,'ap']),...validStations().map(x=>[x,'sta'])],ble=(data?.ble||[]).map(x=>[x,'ble']);
  for(const [items,off,unnamed,prefix] of [[wlan,settings.hideOffline,settings.hideUnnamed,''],[ble,settings.hideBleOffline,settings.hideBleUnnamed,'ble-']]){
@@ -70,14 +70,52 @@ function renderVisibility(){
  }
  $('hide-unnamed').checked=settings.hideUnnamed===true;$('ble-hide-unnamed').checked=settings.hideBleUnnamed===true;
 }
+function pointTargets(){
+ const devices=(data?.state.array?.devices||[]).filter(d=>d.ready&&!d.manual_disconnected);
+ if(devices.length)return devices.map(d=>({id:d.device_id,label:(d.profile?.startsWith('xiao')?'XIAO':'ESP32')+' · '+d.device_id.slice(-8)}));
+ const id=data?.state.host_connection?.device_id;
+ if(serverUp&&data?.state.verified&&id)return [{id,label:'当前设备 · '+id.slice(-8)}];
+ return [];
+}
+function pointWithdrawReady(){
+ if(!serverUp||busy||!data?.state.array?.enabled)return false;
+ for(const item of stagedSelection.values())if(selectionInfo(item.kind,item.mac)?.devices?.length)return true;
+ return false;
+}
+function renderPointBar(){
+ const bar=$('point-bar');if(!bar)return;
+ const n=stagedSelection.size;bar.hidden=!n;
+ if($('point-count'))$('point-count').textContent='已选 '+n+' 项';
+ const box=$('point-targets');if(!box)return;
+ const targets=pointTargets(),signature=targets.map(t=>t.id+'|'+t.label).join('\n')||'empty';
+ if(box.dataset.signature!==signature){
+  box.dataset.signature=signature;
+  box.innerHTML=targets.length?targets.map(t=>`<button type="button" class="point-target primary" data-device="${esc(t.id)}">指向 ${esc(t.label)}</button>`).join(''):'<span class="muted">连接 ESP32 后即可指向</span>';
+ }
+ for(const button of box.querySelectorAll('.point-target'))button.disabled=busy;
+}
 function renderSelection(){
- const ready=serverUp&&data?.state.verified&&!data.state.array?.enabled&&data.state.capabilities?.includes('selection-v1')&&['idle','console'].includes(data.state.mode)&&!busy;
- $('confirm-selection').disabled=!ready||!stagedSelection.size;$('remove-selection').disabled=!ready||!stagedSelection.size;
+ const arrayOn=!!data?.state.array?.enabled;
+ const ready=serverUp&&data?.state.verified&&!arrayOn&&data.state.capabilities?.includes('selection-v1')&&['idle','console'].includes(data.state.mode)&&!busy;
+ $('confirm-selection').disabled=!ready||!stagedSelection.size;$('remove-selection').disabled=!(arrayOn?pointWithdrawReady():ready)||!stagedSelection.size;
  $('confirm-selection').textContent='确认选中'+(stagedSelection.size?' · '+stagedSelection.size:'');
  $('selected-only').setAttribute('aria-pressed',String(selectedOnly));$('ble-selected-only').setAttribute('aria-pressed',String(bleSelectedOnly));
- $('ble-confirm-selection').disabled=!!data?.state.array?.enabled||!stagedBle.size;$('ble-confirm-selection').textContent='确认选中'+(stagedBle.size?' · '+stagedBle.size:'');
+ $('ble-confirm-selection').disabled=arrayOn||!stagedBle.size;$('ble-confirm-selection').textContent='确认选中'+(stagedBle.size?' · '+stagedBle.size:'');
+ renderPointBar();
 }
-function toggleStage(kind,mac){const key=kind+':'+mac;if(stagedSelection.has(key))stagedSelection.delete(key);else stagedSelection.set(key,{kind,mac});renderNetworks();renderSelection();}
+function toggleStage(kind,mac,shift=false){
+ const key=kind+':'+mac;
+ if(shift&&stageAnchor&&stageAnchor.kind===kind){
+  const keys=listSnapshots[kind].map(x=>listKey(kind,x)),a=keys.indexOf(stageAnchor.mac),b=keys.indexOf(mac);
+  if(a>=0&&b>=0){
+   const [lo,hi]=a<b?[a,b]:[b,a],on=!stagedSelection.has(key);
+   for(const item of keys.slice(lo,hi+1)){const itemKey=kind+':'+item;if(on)stagedSelection.set(itemKey,{kind,mac:item});else stagedSelection.delete(itemKey);}
+   stageAnchor={kind,mac};renderNetworks();renderSelection();return;
+  }
+ }
+ if(stagedSelection.has(key))stagedSelection.delete(key);else stagedSelection.set(key,{kind,mac});
+ stageAnchor={kind,mac};renderNetworks();renderSelection();
+}
 
 function renderStatus(){
  const st=data?.state||{},array=st.array?.enabled?st.array:null,connected=st.connected&&serverUp,active=array?array.wanted:st.manual||['scanall','sniffbeacon','scancombined','bleobserve'].includes(st.mode),verified=st.verified&&serverUp;
@@ -116,7 +154,7 @@ function renderStatus(){
  $('ble-status-label').textContent=st.mode==='bleobserve'?'BLE · 发现中':'BLE';
  window.MarauderArray?.render(data?.state.array,serverUp);
  window.MarauderArray?.renderHeader(data,serverUp,busy);
-
+ renderPointBar();
 }
 function render(){
  if(!data){renderStatus();return;}renderStatus();renderVisibility();renderSelection();const aps=sortedAPs(),n=aps.length,n2=aps.filter(a=>a.channel<=14).length;
@@ -214,7 +252,7 @@ function renderNetworks(){
   let el=existing.get(a.bssid);
   if(!el){el=document.createElement('details');el.className='network-card';el.dataset.key=a.bssid;el.innerHTML='<summary></summary><div class="detail-content"></div>';el.addEventListener('toggle',()=>{if(!el.open&&el.dataset.retained==='true'){el.remove();}});const next=aps.slice(i+1).map(a=>existing.get(a.bssid)).find(x=>x?.isConnected);$('network-list').insertBefore(el,next||null);}
   delete el.dataset.retained;el.classList.toggle('stale',a.online===false);el.classList.toggle('staged',stagedSelection.has('ap:'+a.bssid));el.classList.toggle('selected-device',!!selectionInfo('ap',a.bssid)?.selected);
-  el.querySelector('summary').innerHTML=`${signal(a.rssi)}<span class="network-name"><strong>${esc(a.ssid)}</strong><span class="network-labels">${selectionBadge('ap',a.bssid)}${a.capabilities?`<span class="capability-badge" title="802.11 能力字段（原始十六进制字节）">能力 ${esc(a.capabilities)}</span>`:''}</span><small>${a.bssid} · ${age(a.last)}</small></span><span class="badge">${esc(a.security||'—')} · CH ${a.channel}</span><span class="rssi">${a.rssi} <small>dBm</small></span>`;
+  el.querySelector('summary').innerHTML=`${signal(a.rssi)}<span class="network-name"><strong>${esc(a.ssid)}</strong><span class="network-labels">${selectionBadge('ap',a.bssid)}${a.capabilities?`<span class="capability-badge" title="802.11 能力字段（原始十六进制字节）">能力 ${esc(a.capabilities)}</span>`:''}</span><small>${a.bssid} · ${age(a.last)}</small></span><span class="badge">${esc(a.security||'—')} · CH ${a.channel}</span><span class="rssi">${a.rssi} <small>dBm</small></span><button type="button" class="stage-device summary-stage" data-kind="ap" data-mac="${a.bssid}" aria-pressed="${stagedSelection.has('ap:'+a.bssid)}" title="按住 Shift 连选">${stagedSelection.has('ap:'+a.bssid)?'取消待选':'选择'}</button>`;
   el.querySelector('.detail-content').innerHTML=`<div class="selection-row"><button class="stage-device" data-kind="ap" data-mac="${a.bssid}" aria-pressed="${stagedSelection.has('ap:'+a.bssid)}">${stagedSelection.has('ap:'+a.bssid)?'取消待选':'选择'}</button></div><dl class="ap-metadata">${apFields(a).map(([key,value])=>`<div><dt>${esc(key)}</dt><dd>${esc(value)}</dd></div>`).join('')}</dl><div><p>RSSI · dBm</p><div class="spark-chart">${rssiSvg(a.history)}</div></div>`;
  }
  arrangeGroups('ap',$('network-list'),aps);
@@ -223,7 +261,7 @@ function renderNetworks(){
  if(anchor?.isConnected){const shift=anchor.getBoundingClientRect().top-anchorTop;if(Math.abs(shift)>1)window.scrollBy(0,shift);}
  const visibleStations=refineList('sta',knownStations().filter(s=>!selectedOnly||selectionInfo('sta',s.mac)?.selected));
  $('station-details').hidden=false;
- $('station-list').innerHTML=visibleStations.map(s=>`<div class="station-row ${s.online===false?'stale':''} ${stagedSelection.has('sta:'+s.mac)?'staged':''}" data-mac="${s.mac}"><code>${esc(s.mac)}</code> ${selectionBadge('sta',s.mac)} → <code>${esc(s.ap)}</code><button class="stage-device" data-kind="sta" data-mac="${s.mac}" aria-pressed="${stagedSelection.has('sta:'+s.mac)}">${stagedSelection.has('sta:'+s.mac)?'取消待选':'选择'}</button></div>`).join('');
+ $('station-list').innerHTML=visibleStations.map(s=>`<div class="station-row ${s.online===false?'stale':''} ${stagedSelection.has('sta:'+s.mac)?'staged':''}" data-mac="${s.mac}"><code>${esc(s.mac)}</code> ${selectionBadge('sta',s.mac)} → <code>${esc(s.ap)}</code><button type="button" class="stage-device" data-kind="sta" data-mac="${s.mac}" aria-pressed="${stagedSelection.has('sta:'+s.mac)}" title="按住 Shift 连选">${stagedSelection.has('sta:'+s.mac)?'取消待选':'选择'}</button></div>`).join('');
  delete $('station-list').dataset.layoutSignature;arrangeGroups('sta',$('station-list'),visibleStations);
 }
 function renderLogs(){if(window.MarauderConsole){window.MarauderConsole.render(data);return;}const atBottom=$('autoscroll').checked;const text=logs.map(l=>`${clock(l.t)} ${l.kind==='tx'?'›':l.kind==='error'?'!':' '} ${l.text}`).join('\n');if($('terminal').textContent!==text)$('terminal').textContent=text;if(atBottom)$('terminal').scrollTop=$('terminal').scrollHeight;}
@@ -380,10 +418,44 @@ $('selected-only').addEventListener('click',()=>{selectedOnly=!selectedOnly;rend
 $('ble-selected-only').addEventListener('click',()=>{bleSelectedOnly=!bleSelectedOnly;render();});
 for(const id of ['network-list','station-list']){
  $(id).addEventListener('contextmenu',e=>{const row=e.target.closest(id==='network-list'?'details[data-key]':'.station-row');if(!row)return;e.preventDefault();toggleStage(id==='network-list'?'ap':'sta',row.dataset.key||row.dataset.mac);});
- $(id).addEventListener('click',e=>{const b=e.target.closest('.stage-device');if(!b)return;e.preventDefault();toggleStage(b.dataset.kind,b.dataset.mac);});
+ $(id).addEventListener('click',e=>{
+  const b=e.target.closest('.stage-device');
+  if(b){e.preventDefault();toggleStage(b.dataset.kind,b.dataset.mac,e.shiftKey);return;}
+  if(!e.shiftKey)return;
+  const row=e.target.closest(id==='network-list'?'details[data-key]':'.station-row');
+  if(!row||(id==='network-list'&&!e.target.closest('summary')))return;
+  e.preventDefault();toggleStage(id==='network-list'?'ap':'sta',row.dataset.key||row.dataset.mac,true);
+ });
 }
-async function commitSelection(selected){if(busy||!stagedSelection.size)return;setBusy(true);notice('');try{const items=[...stagedSelection.values()].sort((a,b)=>a.kind.localeCompare(b.kind));for(let i=0;i<items.length;i+=64){const batch=items.slice(i,i+64);await api('selection',{items:batch,selected});for(const item of batch)stagedSelection.delete(item.kind+':'+item.mac);renderSelection();}}catch(e){notice(e.message);}finally{setBusy(false);await refresh();render();}}
+async function commitSelection(selected,deviceId){
+ if(busy||!stagedSelection.size)return;setBusy(true);notice('');
+ try{
+  const items=[...stagedSelection.values()].sort((a,b)=>a.kind.localeCompare(b.kind)||a.mac.localeCompare(b.mac));
+  if(selected===false&&data?.state.array?.enabled){
+   const boards=new Map(),skipped=[];
+   for(const item of items){
+    const ids=selectionInfo(item.kind,item.mac)?.devices||[];
+    if(!ids.length){skipped.push(item);continue;}
+    for(const id of ids){if(!boards.has(id))boards.set(id,[]);boards.get(id).push(item);}
+   }
+   if(!boards.size)throw Error('这些对象还没有指向任何 ESP32');
+   for(const [id,mine] of boards)for(let i=0;i<mine.length;i+=64)await api('selection',{items:mine.slice(i,i+64),selected:false,device_id:id});
+   for(const item of items)if(!skipped.includes(item))stagedSelection.delete(item.kind+':'+item.mac);
+   if(skipped.length)notice(skipped.length+' 项尚未指向，已保留待选');
+  }else{
+   for(let i=0;i<items.length;i+=64){
+    const batch=items.slice(i,i+64),body={items:batch,selected};
+    if(deviceId)body.device_id=deviceId;
+    await api('selection',body);
+    for(const item of batch)stagedSelection.delete(item.kind+':'+item.mac);
+    renderSelection();
+   }
+  }
+ }catch(e){notice(e.message);}finally{setBusy(false);await refresh();render();}
+}
 $('confirm-selection').addEventListener('click',()=>commitSelection(true));$('remove-selection').addEventListener('click',()=>commitSelection(false));
+$('point-targets').addEventListener('click',e=>{const b=e.target.closest('.point-target');if(b&&!b.disabled)commitSelection(true,b.dataset.device);});
+$('point-clear').addEventListener('click',()=>{stagedSelection.clear();renderNetworks();renderSelection();});
 function stageBluetooth(key){if(stagedBle.has(key))stagedBle.delete(key);else stagedBle.add(key);renderBluetooth();renderSelection();}
 $('ble-list').addEventListener('contextmenu',e=>{const row=e.target.closest('details[data-key]');if(row){e.preventDefault();stageBluetooth(row.dataset.key);}});
 $('ble-list').addEventListener('click',e=>{const b=e.target.closest('[data-ble-stage],[data-ble-remove]');if(!b)return;e.preventDefault();if(b.dataset.bleStage)stageBluetooth(b.dataset.bleStage);else{bleSelected.delete(b.dataset.bleRemove);saveBleSelection();renderBluetooth();}});

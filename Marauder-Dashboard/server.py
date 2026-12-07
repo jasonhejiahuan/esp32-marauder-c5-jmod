@@ -948,7 +948,7 @@ class Bridge:
             snapshot[name]=items
         with self.model.lock:self.model.selection=snapshot;self.model.rev+=1
         self.selection_dirty=False;self.selection_retry=0
-    def select_devices(self,items,selected=True):
+    def select_devices(self,items,selected=True,sources=None):
         if type(selected) is not bool or not isinstance(items,list) or not 1<=len(items)<=64:raise ValueError('无效选择')
         if not self.host_client or 'selection-v1' not in self.model.state.get('capabilities',[]):raise ValueError('请连接支持设备选择的新固件')
         identities=[]
@@ -962,6 +962,9 @@ class Bridge:
             for kind,mac in identities:
                 with self.model.lock:
                     source=copy.deepcopy((self.model.aps if kind=='ap' else self.model.stations).get(mac))
+                if not source and isinstance(sources,dict):
+                    extra=sources.get(kind+':'+mac)
+                    if isinstance(extra,dict):source=copy.deepcopy(extra)
                 if not source:raise ValueError('观察记录已不存在，请刷新')
                 name=source.get('ssid','') if kind=='ap' else '';name='' if source.get('named') is False else name
                 raw=name.encode()[:32];channel=source.get('channel') or self.model.aps.get(source.get('ap'),{}).get('channel',0)
@@ -1444,6 +1447,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
             if not isinstance(data,dict): raise ValueError('请求格式无效')
             if action=='array':return self.reply(self.server.array.command(**data))
             array=getattr(self.server,'array',None)
+            if array and action=='selection' and isinstance(data.get('device_id'),str):
+                return self.reply(array.assign_selection(data['device_id'],data.get('items'),data.get('selected',True)))
             if array and action=='connections':return self.reply(array.connection_command(**data))
             if array and action=='clear_logs' and data.get('device_id'):return self.reply(array.clear_console(data['device_id']))
             if array and action=='connect':
@@ -1464,7 +1469,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
                     result=array.native_command(command,data.get('duration',0))
                     return self.reply(result)
             if array and array.enabled:
-                if action in {'connect','disconnect','transport','capture','selection'}:
+                if action=='selection':raise ValueError('请选择要指向的 ESP32')
+                if action in {'connect','disconnect','transport','capture'}:
                     raise ValueError('协同正在管理设备；请先停止并停用协同，再进行单板操作')
             if action=='host_storage':result=self.server.bridge.host_storage(**data)
             else:result=self.server.bridge.transfers.request(**data) if action=='transfers' else self.server.bridge.call(action,**data)

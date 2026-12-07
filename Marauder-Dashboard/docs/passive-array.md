@@ -15,7 +15,12 @@ the same commands in the cooperation console route to the coordinator;
 If that list contains both 2.4 GHz and 5 GHz, two boards each stay on one band instead of hopping between them.
 `sniffpmkid -d` and `-l` stay on a single board. Other operational commands require disabling
 array management and selecting an individual board. Observation selection indices
-are never copied between devices. The existing network tables aggregate AP/STA
+are never copied between devices. The network observation page can point a staged
+batch at one connected ESP32. That selection is written only on the chosen board:
+indices are not copied to other devices, and the channel plan is left unchanged.
+The host includes the latest name, channel and RSSI from whichever board last saw
+the object, so the target can receive it even if that board did not observe it itself.
+The existing network tables aggregate AP/STA
 identities, retaining source IDs; counts are observations, not distinct air packets.
 
 ## Configuration and hotplug

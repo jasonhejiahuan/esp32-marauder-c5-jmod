@@ -91,6 +91,61 @@ class ArrayCoordinator:
         self.changed.set()
         return dict(ok=True,device_id=identity,work_state=result['work_state'],console=result.get('console',[]))
 
+    def assign_selection(self,identity,items,selected=True):
+        if not isinstance(identity,str) or not identity.strip():raise ValueError('请选择要指向的 ESP32')
+        if type(selected) is not bool or not isinstance(items,list) or not 1<=len(items)<=64:raise ValueError('无效选择')
+        identity=identity.strip().lower()
+        with self.lock:
+            self._inventory()
+            key=next((k for k in self.nodes if k.lower()==identity),None)
+            n=self.nodes.get(key) if key else None
+            previous=n and n['future']
+            waitable=bool(n and n['operation'] in {'status','members'})
+        if previous and waitable:
+            previous.result(6)
+            with self.lock:
+                if n['future'] is previous:self._finish(n,time.monotonic())
+        fallback=False
+        with self.lock:
+            key=next((k for k in self.nodes if k.lower()==identity),None)
+            n=self.nodes.get(key) if key else None
+            if not n or not n['ready'] or n.get('manual_disconnected') or not n.get('bridge'):
+                primary_id=((self.primary.model.state.get('host_connection') or {}).get('device_id') or '').lower()
+                if identity==primary_id and self.primary.model.state.get('verified'):fallback=True
+                else:raise ValueError('请先连接该设备')
+            elif n['future']:raise ValueError('该设备正在处理请求，请稍后再试')
+            else:
+                sources=self._observation_sources(items)
+                self._submit(n,'selection',dict(items=items,selected=selected,sources=sources))
+                future=n['future'];node_id=n['id']
+        if fallback:return self.primary.call('selection',items=items,selected=selected)
+        try:result=future.result(25)
+        except Exception as error:raise ValueError(str(error)) from error
+        self.changed.set()
+        return dict(result,device_id=node_id)
+
+    def _observation_sources(self,items):
+        sources={}
+        for item in items:
+            if not isinstance(item,dict):continue
+            kind,mac=item.get('kind'),(item.get('mac') or '').lower()
+            if kind not in ('ap','sta') or not mac:continue
+            best=None
+            for node in self.nodes.values():
+                bridge=node.get('bridge')
+                if not bridge:continue
+                with bridge.model.lock:
+                    table=bridge.model.aps if kind=='ap' else bridge.model.stations
+                    row=table.get(mac)
+                    if row and (best is None or row.get('last',0)>=best.get('last',0)):best=copy.deepcopy(row)
+            if best is None and self.primary:
+                with self.primary.model.lock:
+                    table=self.primary.model.aps if kind=='ap' else self.primary.model.stations
+                    row=table.get(mac)
+                    if row:best=copy.deepcopy(row)
+            if best:sources[kind+':'+mac]=best
+        return sources
+
     def _work_state(self,bridge):
         if 'passive-array-v1' in bridge.model.state.get('capabilities',[]):return bridge.call('survey',operation='status')
         with bridge.model.lock:
@@ -212,6 +267,8 @@ class ArrayCoordinator:
                 state=self._work_state(bridge)
                 with bridge.model.lock:logs=copy.deepcopy([x for x in bridge.model.logs if x['id']>since])
                 return dict(work_state=state,console=logs)
+        elif operation=='selection':
+            def work():return bridge.call('selection',**plan)
         elif operation=='release':
             graceful=n['ready'] and not (n['actual'] or {}).get('active') and not n['error']
             def work():return bridge.call('array_release',graceful=graceful)
@@ -235,6 +292,7 @@ class ArrayCoordinator:
                 n.update(ready=False,applied=None,actual=None,indicator_members=None,error=None,capture_error=None,phase='disconnected')
                 self.event(n['id']+' 已手动断开。');return
             if operation=='members':n['indicator_members']=plan;return
+            if operation=='selection':return
             if operation=='release':
                 n['ready']=False;n['applied']=None;n['actual']=None
                 n['indicator_members']=None
@@ -256,8 +314,8 @@ class ArrayCoordinator:
             if n.get('manual_disconnected'):
                 n.update(ready=False,applied=None,actual=None,error=None,phase='disconnecting' if n['bridge'].model.state.get('connected') else 'disconnected')
                 return
-            if operation=='console':
-                # An invalid CLI command is an operation error, not a broken USB connection.
+            if operation in {'console','selection'}:
+                # A selection or CLI error stays on that operation. It is not a lost USB session.
                 self._log(n['id']+'：'+str(error),'error');return
             n['ready']=False;n['applied']=None;n['phase']='error' if n['present'] else 'offline'
             n['error']=dict(stage=operation,message=str(error)[:500],hint='检查供电、USB 和对应板型固件；结果不明时先释放会话，再核对实际状态。')
@@ -337,10 +395,23 @@ class ArrayCoordinator:
                             if old and 'first' in old and 'first' in row:chosen['first']=min(old['first'],row['first'])
                             # No missing-observation inference across unequal channel coverage.
                             chosen['coverage_unknown']=True;chosen['online']=None;merged[kind][key]=chosen
+            selection={'ap':{},'sta':{}}
+            for identity,n in self.nodes.items():
+                bridge=n.get('bridge')
+                if not bridge:continue
+                with bridge.model.lock:
+                    board=getattr(bridge.model,'selection',None) or {}
+                    for kind in ('ap','sta'):
+                        for mac,info in (board.get(kind) or {}).items():
+                            if not isinstance(info,dict):continue
+                            slot=selection[kind].setdefault(mac,{'index':info.get('index'),'selected':False,'devices':[]})
+                            if info.get('selected') and identity not in slot['devices']:
+                                slot['selected']=True;slot['devices'].append(identity)
+                            if slot.get('index') is None:slot['index']=info.get('index')
             snapshot['aps']=sorted(merged['aps'].values(),key=lambda x:x.get('last',0),reverse=True)[:2000]
             snapshot['stations']=sorted(merged['stations'].values(),key=lambda x:x.get('last',0),reverse=True)[:2000]
             snapshot['activity']=[list(item) for item in sorted(activity.items())[-120:]]
-            snapshot['selection']={'ap':{},'sta':{}}
+            snapshot['selection']=selection
             return snapshot
 
     def snapshot(self):

@@ -84,6 +84,21 @@ class FakeBridge:
                 return {'work_state':dict(self.state)}
             if kw['operation']=='stop':self.state.update(active=False,work_mode='idle',native_mode=0,channels=[])
             return dict(self.state)
+        if action=='selection':
+            items=kw.get('items') or []
+            selected=bool(kw.get('selected',True))
+            sources=kw.get('sources') or {}
+            if not isinstance(getattr(self.model,'selection',None),dict):self.model.selection={'ap':{},'sta':{}}
+            done=[]
+            for item in items:
+                kind,mac=item['kind'],item['mac'].lower()
+                table=self.model.aps if kind=='ap' else self.model.stations
+                source=sources.get(kind+':'+mac) or table.get(mac)
+                if not isinstance(source,dict):raise ValueError('观察记录已不存在')
+                book=self.model.selection.setdefault(kind,{})
+                book[mac]={'index':book[mac]['index'] if mac in book else len(book),'selected':selected}
+                done.append({'kind':kind,'mac':mac,'selected':selected,'index':book[mac]['index']})
+            return {'ok':True,'items':done}
         raise AssertionError(action)
 
 class MembershipTests(unittest.TestCase):
@@ -271,6 +286,41 @@ class MembershipTests(unittest.TestCase):
         self.assertTrue(any(c<=14 for group in groups for c in group) and any(c>14 for group in groups for c in group))
         self.co.native_command('sniffpmkid -c 11');self.advance()
         self.assertEqual(sorted(self.co.assignment.values()),[[11]])
+    def test_point_batch_uses_the_other_boards_observation_and_keeps_the_plan(self):
+        self.start();mac='aa:bb:cc:dd:ee:01';sta='02:aa:bb:cc:dd:11'
+        a=self.co.nodes[self.A];b=self.co.nodes[self.B]
+        b['bridge'].model.aps[mac]=dict(ssid='lab',channel=36,rssi=-40,last=20,named=True,security='WPA2')
+        b['bridge'].model.stations[sta]=dict(mac=sta,ap=mac,rssi=-55,last=21,channel=36)
+        before=dict(self.co.assignment);applied={i:n['applied'] for i,n in self.co.nodes.items()}
+        result=self.co.assign_selection(self.A.upper(),[{'kind':'ap','mac':mac},{'kind':'sta','mac':sta}])
+        self.assertEqual(result['device_id'],self.A)
+        chosen=[kw for action,kw in a['bridge'].calls if action=='selection']
+        self.assertEqual(len(chosen),1)
+        self.assertEqual(chosen[0]['sources']['ap:'+mac]['ssid'],'lab')
+        self.assertEqual(chosen[0]['sources']['ap:'+mac]['channel'],36)
+        self.assertEqual(chosen[0]['sources']['sta:'+sta]['ap'],mac)
+        self.assertFalse(any(action=='selection' for action,kw in b['bridge'].calls))
+        self.assertTrue(a['ready']);self.assertEqual(a['phase'],'active');self.assertIsNone(a['error'])
+        self.assertEqual(self.co.assignment,before)
+        self.assertEqual({i:n['applied'] for i,n in self.co.nodes.items()},applied)
+        b['bridge'].model.selection={'ap':{mac:{'index':7,'selected':False}},'sta':{}}
+        merged=self.co.decorate({})['selection']['ap'][mac]
+        self.assertEqual(merged['devices'],[self.A]);self.assertTrue(merged['selected']);self.assertEqual(merged['index'],0)
+        self.advance();self.assertTrue(a['ready']);self.assertIsNone(a['error']);self.assertEqual(a['phase'],'active')
+    def test_point_unknown_or_disconnected_device_is_refused(self):
+        items=[{'kind':'ap','mac':'11:22:33:44:55:66'}]
+        with self.assertRaisesRegex(ValueError,'请先连接该设备'):self.co.assign_selection('aa:bb:cc:dd:ee:ff',items)
+        self.co.connection_command('connect');self.advance()
+        self.co.connection_command('disconnect',self.B);self.advance()
+        with self.assertRaisesRegex(ValueError,'请先连接该设备'):self.co.assign_selection(self.B,items)
+        self.assertEqual(self.co.nodes[self.B]['phase'],'disconnected')
+    def test_selection_error_does_not_drop_the_link(self):
+        self.start()
+        with self.assertRaisesRegex(ValueError,'观察记录已不存在'):
+            self.co.assign_selection(self.A,[{'kind':'ap','mac':'aa:bb:cc:dd:ee:99'}])
+        self.advance()
+        self.assertTrue(self.co.nodes[self.A]['ready']);self.assertIsNone(self.co.nodes[self.A]['error'])
+        self.assertTrue(self.co.wanted)
 
 class WorkingStateTests(unittest.TestCase):
     def test_observed_mode_updates_even_during_manual_task(self):

@@ -65,6 +65,15 @@ class Jmod2Tests(unittest.TestCase):
   calls=self.client(lambda *args:(_ for _ in ()).throw(TimeoutError('unknown')))
   with self.assertRaisesRegex(RuntimeError,'未自动重试'):b.select_devices([{'kind':'ap','mac':mac}])
   self.assertEqual(len(calls),1)
+ def test_selection_sources_fill_a_board_that_did_not_see_the_ap(self):
+  mac='02:11:22:33:44:66';self.b.sync_selection=lambda:None;seen={}
+  def reply(op,payload,kw):
+   r=Reader(payload);kind,selected=r.unpack('BB');address=r.take(6);ch,rssi,security,n=r.unpack('BbBB');seen.update(channel=ch,rssi=rssi,name=r.take(n))
+   return struct.pack('<BH6sB',kind,4,address,selected)
+  self.client(reply)
+  result=self.b.select_devices([{'kind':'ap','mac':mac}],sources={'ap:'+mac:{'ssid':'other-board','channel':149,'rssi':-61,'security':'WPA2','named':True}})
+  self.assertEqual(result['items'][0]['index'],4);self.assertEqual(seen,{'channel':149,'rssi':-61,'name':b'other-board'})
+  self.assertNotIn(mac,self.b.model.aps)
  def test_invalid_selection_never_reaches_usb(self):
   calls=self.client(lambda *args:b'')
   for items in [[],[{'kind':'ble','mac':'02:11:22:33:44:55'}],[{'kind':'ap','mac':'x'}],[{'kind':'ap','mac':'02:11:22:33:44:55'}]*65]:
