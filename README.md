@@ -2,7 +2,7 @@
 
 JASON Studio's [ESP32 Marauder](https://github.com/justcallmekoko/ESP32Marauder) fork for **Waveshare ESP32-C5-WIFI6-KIT-N32R8-U** and **Seeed Studio XIAO ESP32-C5**, with **Marauder UI** (Marauder Desk), a local Python/browser dashboard.
 
-This repository focuses on these two C5 build profiles, their USB host protocol, internal storage and dual-slot application updates. It is based on upstream **v1.18.0** with independent **JMOD 2.7.2** modifications; it is not an official upstream release.
+This repository focuses on these two C5 build profiles, their USB host protocol, internal storage and dual-slot application updates. It is based on upstream **v1.18.0** with independent **JMOD 2.7.3** modifications; it is not an official upstream release.
 
 ## Two build targets
 
@@ -20,7 +20,7 @@ Each target has a distinct build identity and partition layout. Firmware package
 
 ## Marauder UI
 
-The current desk is [Marauder-Dashboard](Marauder-Dashboard/README.md), displayed as **Marauder Desk**. It runs locally and supports both profiles, including the 2.7.2 receive-only multi-board survey. It provides WLAN and BLE observation, device information, file management, captures and a CLI console over the JMOD Host_Connection protocol. It verifies the board's matching hardware/profile identity before accepting a connection.
+The current desk is [Marauder-Dashboard](Marauder-Dashboard/README.md), displayed as **Marauder Desk**. It runs locally and supports both profiles, including the 2.7.3 receive-only multi-board survey. It provides WLAN and BLE observation, device information, file management, captures and a CLI console over the JMOD Host_Connection protocol. It verifies the board's matching hardware/profile identity before accepting a connection.
 
 [Marauder-UI](Marauder-UI/README.md) remains the previously published desk. Upstream directories are unchanged.
 

@@ -2,12 +2,12 @@
 import struct
 from host_connection import Reader
 
-MODES={'sniffraw':1,'sniffbeacon':2,'sniffprobe':3,'sniffdeauth':4,'scanall':10,'scancombined':11,'scanap':12}
+MODES={'sniffraw':1,'sniffbeacon':2,'sniffprobe':3,'sniffdeauth':4,'sniffpmkid':5,'sniffsae':6,'sniffpwn':7,'sniffpinescan':8,'sniffmultissid':9,'scanall':10,'scancombined':11,'scanap':12}
 CHANNELS=tuple(range(1,15))+tuple(range(36,65,4))+tuple(range(100,145,4))+tuple(range(149,178,4))
 DEFAULT_CHANNELS=[1,6,11,36,40,44,48,149,153,157,161]
 
 def validate(mode,channels,dwell_ms):
-    if mode not in MODES:raise ValueError('协同模式只支持被动 Beacon、Probe、Deauth 观察、AP/STA 观察和原始抓包')
+    if mode not in MODES:raise ValueError('协同模式只支持与单板相同的被动扫描和监听命令')
     if not isinstance(channels,list) or not 1<=len(channels)<=64:raise ValueError('请选择 1–64 个接收信道')
     if any(type(c) is not int or c not in CHANNELS for c in channels):raise ValueError('信道格式无效；具体可用范围还需固件按地区配置确认')
     if len(set(channels))!=len(channels):raise ValueError('信道不能重复')

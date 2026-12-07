@@ -13,8 +13,13 @@ class PlanningTests(unittest.TestCase):
         _,options=parse('scanall --array manual --assign a=1,6 --assign b=36,149')
         self.assertEqual(options['manual_assignments'],{'a':[1,6],'b':[36,149]})
         self.assertEqual(options['members'],['a','b'])
-        for command in ['scanall --array auto --assign a=1','scanall --assign a=1 --assign a=36','scancombined --duration nope','scanap --unknown','attack --array auto','stopscan --array auto']:
+        for command in ['scanall --array auto --assign a=1','scanall --assign a=1 --assign a=36','scancombined --duration nope','scanap --unknown','attack --array auto','stopscan --array auto','sniffpmkid -d','sniffpmkid -l','sniffpmkid -c 6 --channels 1']:
             with self.assertRaises(ValueError):parse(command)
+        op,options=parse('sniffpmkid -c 36 --host-only')
+        self.assertEqual(op,'start');self.assertEqual(options['mode'],'sniffpmkid');self.assertEqual(options['channels'],[36])
+        for name,code in [('sniffpmkid',5),('sniffsae',6),('sniffpwn',7),('sniffpinescan',8),('sniffmultissid',9)]:
+            self.assertEqual(encode_plan(1,name,[1,36],250)[4],code)
+            self.assertEqual(parse(name)[1]['mode'],name)
         self.assertTrue(explicit('array status'));self.assertTrue(explicit('scanap --array=auto'))
         self.assertFalse(explicit('scanap'))
     def test_complete_nonoverlapping_coverage(self):
@@ -30,11 +35,17 @@ class PlanningTests(unittest.TestCase):
         self.assertEqual(allocate([1,6,11,36,149],['a','b'],prior),prior)
         self.assertEqual(allocate([1,6,11,36,149],['b','a'],prior),prior)
     def test_only_passive_native_modes_and_bounded_channels(self):
-        for mode in ['attack -t deauth','sniffpmkid','sniffpwn','unknown']:
+        for mode in ['attack -t deauth','blespam','unknown']:
             with self.assertRaises(ValueError):encode_plan(1,mode,[1],250)
         for channels in [[],[True],[1,1],[68],[0],[196]]:
             with self.assertRaises(ValueError):validate('scancombined',channels,250)
         self.assertEqual(encode_plan(9,'sniffbeacon',[149,1],250),b'\x09\0\0\0\x02\xfa\0\x02\x01\x95')
+    def test_two_boards_keep_one_band_each(self):
+        channels=[1,6,11,36,40,44,48,149]
+        split=allocate(channels,['board-a','board-b'])
+        self.assertEqual(len(split),2)
+        self.assertTrue(all(max(group)<=14 or min(group)>14 for group in split.values()))
+        self.assertEqual(sorted(sum(split.values(),[])),channels)
 
 class FakeModel:
     def __init__(self):
@@ -251,6 +262,15 @@ class MembershipTests(unittest.TestCase):
         self.assertEqual([d['performance']['metrics']['temperature_c'] for d in snapshot['devices']],[30,31])
         snapshot['devices'][0]['performance']['metrics']['temperature_c']=100
         self.assertEqual(self.co.snapshot()['devices'][0]['performance']['metrics']['temperature_c'],30)
+    def test_native_sniff_command_uses_automatic_band_split(self):
+        self.co.native_command('sniffpwn');self.advance()
+        groups=list(self.co.assignment.values())
+        self.assertEqual((self.co.mode,self.co.distribution),('sniffpwn','auto'))
+        self.assertEqual(len(groups),2)
+        self.assertTrue(all(max(c)<=14 or min(c)>14 for c in groups))
+        self.assertTrue(any(c<=14 for group in groups for c in group) and any(c>14 for group in groups for c in group))
+        self.co.native_command('sniffpmkid -c 11');self.advance()
+        self.assertEqual(sorted(self.co.assignment.values()),[[11]])
 
 class WorkingStateTests(unittest.TestCase):
     def test_observed_mode_updates_even_during_manual_task(self):

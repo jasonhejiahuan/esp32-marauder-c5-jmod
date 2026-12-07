@@ -3,7 +3,7 @@
  'use strict';
  let target='array',snapshot=null,requestPending=false,lastEnabled=null,sending=false,chosen=false;
  const caches=new Map(),drafts=new Map();
- const arrayHelp=['array status|stop|disable|retry|help',...['scanap','scanall','scancombined','sniffbeacon','sniffprobe','sniffdeauth','sniffraw'].map(n=>n+' --array auto|manual [--members <ID,ID>] [--channels <channels>] [--assign <ID=channels>] [--dwell-ms <ms>] [--duration <seconds>]')];
+ const arrayHelp=arrayCommandHelp();
  function cache(id){if(!caches.has(id))caches.set(id,{logs:[],seq:0,instance:null,loaded:false,command_help:[]});return caches.get(id);}
  function select(id){
   chosen=true;

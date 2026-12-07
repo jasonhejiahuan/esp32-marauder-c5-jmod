@@ -83,6 +83,11 @@ const char* workMode(){
     case WIFI_SCAN_AP:return "sniffbeacon";
     case WIFI_SCAN_PROBE:return "sniffprobe";
     case WIFI_SCAN_DEAUTH:return "sniffdeauth";
+    case WIFI_SCAN_EAPOL:return "sniffpmkid";
+    case WIFI_SCAN_SAE_COMMIT:return "sniffsae";
+    case WIFI_SCAN_PWN:return "sniffpwn";
+    case WIFI_SCAN_PINESCAN:return "sniffpinescan";
+    case WIFI_SCAN_MULTISSID:return "sniffmultissid";
     case WIFI_SCAN_AP_STA:return "scanall";
     case WIFI_SCAN_ALL:return "scanap";
     case WIFI_SCAN_AP_STA_BEACON:return "scancombined";

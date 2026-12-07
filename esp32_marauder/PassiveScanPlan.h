@@ -9,7 +9,7 @@ struct PassiveScanPlan {
   uint32_t generation=0;
   uint8_t mode=0,count=0,channels[MaxChannels]={};
   uint16_t dwellMs=250;
-  static bool receiveOnly(uint8_t m) {return m==1||m==2||m==3||m==4||m==10||m==11||m==12;}
+  static bool receiveOnly(uint8_t m) {return m>=1&&m<=12;}
   static bool knownChannel(uint8_t c) {
     return (c>=1&&c<=14)||(c>=36&&c<=64&&c%4==0)||
       (c>=100&&c<=144&&c%4==0)||(c>=149&&c<=177&&(c-149)%4==0);
