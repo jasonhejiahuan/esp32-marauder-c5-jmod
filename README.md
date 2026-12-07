@@ -2,7 +2,7 @@
 
 JASON Studio's [ESP32 Marauder](https://github.com/justcallmekoko/ESP32Marauder) fork for **Waveshare ESP32-C5-WIFI6-KIT-N32R8-U** and **Seeed Studio XIAO ESP32-C5**, with **Marauder UI** (Marauder Desk), a local Python/browser dashboard.
 
-This repository focuses on these two C5 build profiles, their USB host protocol, internal storage and dual-slot application updates. It is based on upstream **v1.18.0** with independent **JMOD 2.6.2** modifications; it is not an official upstream release.
+This repository focuses on these two C5 build profiles, their USB host protocol, internal storage and dual-slot application updates. It is based on upstream **v1.18.0** with independent **JMOD 2.7.2** modifications; it is not an official upstream release.
 
 ## Two build targets
 
@@ -20,18 +20,20 @@ Each target has a distinct build identity and partition layout. Firmware package
 
 ## Marauder UI
 
-[Marauder UI](Marauder-UI/README.md), displayed as **Marauder Desk**, runs locally and supports both profiles. It provides WLAN and BLE observation, device information, file management, captures and a CLI console over the JMOD Host_Connection protocol. It verifies the board's matching hardware/profile identity before accepting a connection.
+The current desk is [Marauder-Dashboard](Marauder-Dashboard/README.md), displayed as **Marauder Desk**. It runs locally and supports both profiles, including the 2.7.2 receive-only multi-board survey. It provides WLAN and BLE observation, device information, file management, captures and a CLI console over the JMOD Host_Connection protocol. It verifies the board's matching hardware/profile identity before accepting a connection.
+
+[Marauder-UI](Marauder-UI/README.md) remains the previously published desk. Upstream directories are unchanged.
 
 The frontend uses local HTML/CSS/JavaScript and the Python service owns the serial port. No cloud account, remote fonts or CDN is required. The service listens on `127.0.0.1` and does not add telemetry or an upload service.
 
 ```sh
-cd Marauder-UI
+cd Marauder-Dashboard
 python3 -m venv .venv
 .venv/bin/python -m pip install -r requirements.txt
 .venv/bin/python server.py
 ```
 
-Open <http://127.0.0.1:8765> and select the intended board's serial port. On macOS, `Marauder-UI/启动.command` can launch an existing compatible Python environment.
+Open <http://127.0.0.1:8765> and select the intended board's serial port. On macOS, `Marauder-Dashboard/启动.command` can launch an existing compatible Python environment.
 
 ## Firmware and updates
 
@@ -63,4 +65,4 @@ Legacy upstream precompiled firmware and old flashers are omitted from the JMOD 
 
 Based on [justcallmekoko/ESP32Marauder v1.18.0](https://github.com/justcallmekoko/ESP32Marauder/tree/v1.18.0), commit `b2b9f92382eb60b39b8741be3b567e416cdbe672`. Original upstream attribution is retained. JMOD changes and Marauder UI are maintained by **JASON Studio**; this project is not endorsed by the upstream author or board manufacturers.
 
-The firmware's MIT license and JMOD copyright are in [LICENSE](LICENSE). Marauder UI's original code is MIT; its adapted stylesheet retains Apache 2.0 attribution and terms. Vendored libraries and pinned submodules retain their own licenses. See [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) and [Marauder UI NOTICE](Marauder-UI/NOTICE).
+The firmware's MIT license and JMOD copyright are in [LICENSE](LICENSE). Marauder UI's original code is MIT; its adapted stylesheet retains Apache 2.0 attribution and terms. Vendored libraries and pinned submodules retain their own licenses. See [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md), [Marauder-Dashboard NOTICE](Marauder-Dashboard/NOTICE), and [Marauder UI NOTICE](Marauder-UI/NOTICE).

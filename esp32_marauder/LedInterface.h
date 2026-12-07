@@ -53,6 +53,8 @@ class LedInterface {
     uint8_t current_mode = MODE_OFF;
     host_connection::FeedbackFlash hostConnectionFlash;
     uint8_t hostConnectionBrightness=0;
+    uint32_t lastRgbColor=0xffffffff;
+    uint8_t lastRgbBrightness=0xff;
     void cancelHostConnectionFeedback();
 
     void rainbow();

@@ -4,6 +4,7 @@
 #include "SelectionService.h"
 #include "Buffer.h"
 #include "NativeSniffRequest.h"
+#include "PassiveSurvey.h"
 extern Buffer buffer_obj;
 #include "StorageService.h"
 #include "StorageBackend.h"
@@ -177,7 +178,7 @@ void handleFrame(unsigned e,Frame& q){
 #if !defined(MARAUDER_XIAO_C5)
    BIND_TOKEN,BIND,ROUTE,BAUD_PREPARE,BAUD_PROBE,BAUD_COMMIT,
 #endif
-   STATUS,GET_VERSION,LINK_DIAGNOSTICS,CLI_EXEC,SELECTION_LIST,SELECTION_SET,FILE_OP,FILE_START,FILE_CREDIT,FILE_CANCEL,GET_TELEMETRY,CAPTURE_START,CAPTURE_STOP,CAPTURE_STATS,SNIFF_START};
+   STATUS,GET_VERSION,LINK_DIAGNOSTICS,CLI_EXEC,SELECTION_LIST,SELECTION_SET,FILE_OP,FILE_START,FILE_CREDIT,FILE_CANCEL,GET_TELEMETRY,CAPTURE_START,CAPTURE_STOP,CAPTURE_STATS,SNIFF_START,SURVEY_START,SURVEY_STOP,SURVEY_STATUS,SURVEY_MEMBERS};
   w.u8(sizeof(operations)/sizeof(operations[0]));for(auto op:operations)w.u16(op);a.length=w.n;enqueue(e,a,true);if(!p.data){dataFailed=false;negotiationFeedback=true;notifyService();}return;
  }
  if(p.mode==RECOVERY){
@@ -186,7 +187,7 @@ void handleFrame(unsigned e,Frame& q){
  }
  if(p.mode!=BINARY_ACTIVE&&p.mode!=RECOVERY)return;
  p.lastRx=millis();
- if((q.op==PING||q.op==CLOSE||q.op==BIND_TOKEN||q.op==STATUS||q.op==CAPTURE_STOP||q.op==CAPTURE_STATS||q.op==GET_TELEMETRY||q.op==GET_VERSION||q.op==LINK_DIAGNOSTICS)&&q.length){error(e,q,"unexpected_payload");return;}
+  if((q.op==PING||q.op==CLOSE||q.op==BIND_TOKEN||q.op==STATUS||q.op==CAPTURE_STOP||q.op==CAPTURE_STATS||q.op==GET_TELEMETRY||q.op==GET_VERSION||q.op==LINK_DIAGNOSTICS||q.op==SURVEY_STOP||q.op==SURVEY_STATUS)&&q.length){error(e,q,"unexpected_payload");return;}
  if(q.channel==CONTROL&&q.op==PING){Frame a=make(CONTROL,RESULT,PING,q.request);result(e,q,a,false);return;}
  if(q.channel==CONTROL&&q.op==CLOSE){
   if(int(e)==dataLink){dataFailed=true;dual=false;dataLink=-1;++epoch;}
@@ -195,7 +196,7 @@ void handleFrame(unsigned e,Frame& q){
  }
  if(p.data&&q.op!=BIND){error(e,q,"data_link_management_only");return;}
  uint32_t feature=(q.op==FILE_OP||q.op==FILE_START||q.op==FILE_CREDIT||q.op==FILE_CANCEL)?1:
-   (q.op==SNIFF_START||q.op==CAPTURE_START||q.op==CAPTURE_STOP||q.op==CAPTURE_STATS)?2:q.op==GET_TELEMETRY?4:q.op==CLI_EXEC?8:
+    (q.op==SNIFF_START||q.op==CAPTURE_START||q.op==CAPTURE_STOP||q.op==CAPTURE_STATS||q.op==SURVEY_START||q.op==SURVEY_STOP||q.op==SURVEY_STATUS||q.op==SURVEY_MEMBERS)?2:q.op==GET_TELEMETRY?4:q.op==CLI_EXEC?8:
    (q.op==BIND_TOKEN||q.op==BIND||q.op==ROUTE)?16:0;
  if(feature&&!(p.features&feature)){error(e,q,"feature_not_negotiated");return;}
 
@@ -205,11 +206,11 @@ void handleFrame(unsigned e,Frame& q){
   xSemaphoreTake(cacheLock,portMAX_DELAY);for(unsigned i=0;i<16;i++)if(cached[i].id==q.request){if(cached[i].hash!=hash)error(e,q,"request_id_reused");else {Frame copy=cached[i].result;enqueue(e,copy,true);}xSemaphoreGive(cacheLock);return;}xSemaphoreGive(cacheLock);
   if(!requestWindow.accept(q.request)){error(e,q,"indeterminate_request");return;}
  }
- bool channelOk=(q.op==SELECTION_LIST||q.op==SELECTION_SET||q.op==CLI_EXEC||q.op==FILE_OP||q.op==FILE_START||q.op==CAPTURE_START||q.op==SNIFF_START)?q.channel==COMMAND:
+  bool channelOk=(q.op==SELECTION_LIST||q.op==SELECTION_SET||q.op==CLI_EXEC||q.op==FILE_OP||q.op==FILE_START||q.op==CAPTURE_START||q.op==SNIFF_START||q.op==SURVEY_START)?q.channel==COMMAND:
    q.op==GET_TELEMETRY?q.channel==TELEMETRY:q.channel==CONTROL;
  if(!channelOk){error(e,q,"operation_channel");return;}
  Work work{};work.endpoint=e;work.text=false;work.frame=q;
- QueueHandle_t target=(q.op==FILE_CANCEL||q.op==CAPTURE_STOP)?urgentRequests:requests;
+  QueueHandle_t target=(q.op==FILE_CANCEL||q.op==CAPTURE_STOP||q.op==SURVEY_STOP)?urgentRequests:requests;
  if(xQueueSend(target,&work,0)!=pdTRUE){++requestDrops;error(e,q,"request_queue_full");}else notifyService();
 }
 void receiveByte(unsigned e,uint8_t b){
@@ -384,7 +385,7 @@ bool supportedCaptureMode(int mode){
   default:return false;
  }
 }
-bool filteredCaptureMode(int mode){return mode!=WIFI_SCAN_RAW_CAPTURE&&mode!=WIFI_SCAN_AP_STA&&mode!=WIFI_SCAN_AP_STA_BEACON;}
+bool filteredCaptureMode(int mode){return mode!=WIFI_SCAN_RAW_CAPTURE&&mode!=WIFI_SCAN_AP_STA&&mode!=WIFI_SCAN_AP_STA_BEACON&&mode!=WIFI_SCAN_ALL;}
 int nativeScanMode(const NativeSniffRequest& r){
  switch(r.mode){
   case SniffMode::Raw:return WIFI_SCAN_RAW_CAPTURE;
@@ -398,6 +399,7 @@ int nativeScanMode(const NativeSniffRequest& r){
   case SniffMode::MultiSsid:return WIFI_SCAN_MULTISSID;
   case SniffMode::All:return WIFI_SCAN_AP_STA;
   case SniffMode::Combined:return WIFI_SCAN_AP_STA_BEACON;
+  case SniffMode::ApOnly:return WIFI_SCAN_ALL;
  }
  return WIFI_SCAN_OFF;
 }
@@ -470,9 +472,25 @@ void executeRequest(Work& work){
   dual=mode;dataFailed=false;for(auto& p:ep)xQueueReset(p.bulk);++epoch;xSemaphoreGive(stateLock);
   Frame f;Writer w(f.payload,sizeof(f.payload));w.u8(mode);w.u32(epoch);f.length=w.n;result(e,q,f);return;
  }
- if(q.op==SNIFF_START){
+ if(q.op==SURVEY_STATUS){Frame f;Writer w(f.payload,sizeof(f.payload));passive_survey::writeStatus(w);f.length=w.n;result(e,q,f,false);return;}
+ if(q.op==SURVEY_MEMBERS){
+  if(q.length!=2||q.payload[0]>4||q.payload[1]>q.payload[0]){error(e,q,"invalid_passive_members");return;}
+  passive_survey::setMembers(q.payload[0],q.payload[1],session);
+  Frame f;result(e,q,f);return;
+ }
+ if(q.op==SURVEY_STOP){
+  bool owned=passive_survey::active();passive_survey::stop();
+  if(owned&&captureEnabled){captureEnabled=false;captureEnding=true;notifyTransport();}
+  Frame f;result(e,q,f);return;
+ }
+ if(q.op==SNIFF_START||q.op==SURVEY_START){
   NativeSniffRequest spec;
-  if(!spec.decode(q.payload,q.length)){error(e,q,"invalid_native_sniff_options");return;}
+  PassiveScanPlan plan;
+  if(q.op==SURVEY_START){
+   if(!plan.decode(q.payload,q.length)){error(e,q,"invalid_passive_plan");return;}
+   if(!passive_survey::fresh(session,plan.generation)){error(e,q,"stale_passive_plan");return;}
+   const uint8_t options[]={plan.mode,0,0};spec.decode(options,sizeof(options));
+  }else if(!spec.decode(q.payload,q.length)){error(e,q,"invalid_native_sniff_options");return;}
   if(dataFailed||transfer.active||storage_service::leased()||usb_ota::active()||device_observation::bleActive()||wifi_scan_obj.wifi_connected||wifi_scan_obj.scanning()||captureEnabled||captureEnding){error(e,q,"sniff_requires_idle_radio_storage_and_links");return;}
   if((spec.flags&4)&&!wifi_scan_obj.filterActive()){error(e,q,"selected_ap_list_required");return;}
   if(spec.flags&1){
@@ -482,6 +500,7 @@ void executeRequest(Work& work){
   }
   uint8_t previousChannel=wifi_scan_obj.set_channel;
   if(spec.flags&1)wifi_scan_obj.set_channel=spec.channel;
+  if(q.op==SURVEY_START)wifi_scan_obj.set_channel=plan.channels[0];
   int mode=nativeScanMode(spec);
   uint16_t color=spec.mode==SniffMode::Raw?TFT_WHITE:spec.mode==SniffMode::Deauth?TFT_RED:spec.mode==SniffMode::Pmkid?TFT_VIOLET:TFT_MAGENTA;
   // Scoped policy must precede StartScan/openFile, including PCAP global headers.
@@ -495,6 +514,10 @@ void executeRequest(Work& work){
    if(wifi_scan_obj.scanning())wifi_scan_obj.StartScan(WIFI_SCAN_OFF,TFT_BLACK);
    wifi_scan_obj.set_channel=previousChannel;
    error(e,q,"native_sniff_start_failed");return;
+  }
+  if(q.op==SURVEY_START&&passive_survey::start(plan,session,mode)!=ESP_OK){
+   wifi_scan_obj.StartScan(WIFI_SCAN_OFF,TFT_BLACK);wifi_scan_obj.set_channel=previousChannel;
+   error(e,q,"passive_plan_channel_rejected_by_driver_or_country");return;
   }
   buffer_obj.suppressLocalPcap();flushResponse();startCaptureResult(e,q);return;
  }
@@ -569,11 +592,12 @@ int Output::availableForWrite(){return !ready?Serial.availableForWrite():uxQueue
 void Output::flush(){if(ready)flushResponse();else Serial.flush();}
 bool initialized(){return ready;}
 bool active(){return ready&&control>=0&&ep[control].mode==BINARY_ACTIVE;}
+uint32_t sessionId(){return session.load();}
 bool capturing(){return captureEnabled;}
 bool serviceBusy(){return transfer.active||captureEnabled||captureEnding;}
 void discovery(const char* tx){
  if(!ready){console().printf("@MARAUDER:{\"protocol\":1,\"tx\":\"%s\",\"command\":\"protocolinfo\",\"status\":\"success\",\"code\":\"OK\",\"capabilities\":[\"files-v1\",\"files-delete-v1\",\"selection-v1\",\"capture-host-only-v1\",\"device-metrics-v1\"],\"Host_Connection_error\":\"initialization_failed\"}\n",tx);return;}
- console().printf("@MARAUDER:{\"protocol\":1,\"tx\":\"%s\",\"command\":\"protocolinfo\",\"status\":\"success\",\"code\":\"OK\",\"firmware\":\"v%s\",\"firmware_version\":\"%s\",\"capabilities\":[\"usb-ota-v1\",\"files-v1\",\"files-delete-v1\",\"selection-v1\",\"capture-host-only-v1\",\"native-sniff-stream-v1\",\"device-metrics-v1\",\"ble-observer-v1\",\"discovery-v1\",\"spiffs-backup\",\"spiffs-backup-status\",\"spiffs-restore\",\"Host_Connection\"],\"backupPath\":\"/spiffs\",\"Host_Connection\":{\"versions\":[1],\"device_id\":\"%s\",\"services\":[\"files\",\"telemetry\",\"capture\",\"CLI_EXEC\",\"version-v1\"],\"features\":%u,\"roles\":[%s],\"endpoint\":\"%s\",\"max_payload\":3072,\"file_window\":8192,\"lease_ms\":12000}}\n",tx,MARAUDER_UPSTREAM_VERSION,MARAUDER_FIRMWARE_SEMVER,identity,SUPPORTED_FEATURES,ENDPOINT_ROLES,currentEndpoint?"uart":"native_usb");
+ console().printf("@MARAUDER:{\"protocol\":1,\"tx\":\"%s\",\"command\":\"protocolinfo\",\"status\":\"success\",\"code\":\"OK\",\"firmware\":\"v%s\",\"firmware_version\":\"%s\",\"capabilities\":[\"usb-ota-v1\",\"files-v1\",\"files-delete-v1\",\"selection-v1\",\"capture-host-only-v1\",\"native-sniff-stream-v1\",\"passive-array-v1\",\"passive-scanap-v1\",\"passive-indicator-v1\",\"device-metrics-v1\",\"ble-observer-v1\",\"discovery-v1\",\"spiffs-backup\",\"spiffs-backup-status\",\"spiffs-restore\",\"Host_Connection\"],\"backupPath\":\"/spiffs\",\"Host_Connection\":{\"versions\":[1],\"device_id\":\"%s\",\"services\":[\"files\",\"telemetry\",\"capture\",\"CLI_EXEC\",\"version-v1\"],\"features\":%u,\"roles\":[%s],\"endpoint\":\"%s\",\"max_payload\":3072,\"file_window\":8192,\"lease_ms\":12000}}\n",tx,MARAUDER_UPSTREAM_VERSION,MARAUDER_FIRMWARE_SEMVER,identity,SUPPORTED_FEATURES,ENDPOINT_ROLES,currentEndpoint?"uart":"native_usb");
 }
 void begin(){
  selection_service::begin();
@@ -595,9 +619,12 @@ void begin(){
 }
 void execute(){
  if(!ready)return;Work& work=*executingWork;
+  // Receive-only plans get a bounded service slice and urgent stop before packets.
+  if(passive_survey::active()&&xQueueReceive(urgentRequests,&work,0)==pdTRUE){executeRequest(work);currentRequest=0;}
+  const bool passive=passive_survey::active();const int64_t sliceStart=esp_timer_get_time();
  if(negotiationFeedback.exchange(false))led_obj.hostConnectionFeedback();
  // Legacy radio processing also runs outside the Wi-Fi driver callback.
- for(unsigned n=0;n<8;n++){uint16_t i;if(xQueueReceive(legacyReady,&i,0)!=pdTRUE)break;auto& slot=legacySlots[i];
+  for(unsigned n=0;n<(passive?32u:8u);n++){if(passive&&n&&esp_timer_get_time()-sliceStart>=1000)break;uint16_t i;if(xQueueReceive(legacyReady,&i,0)!=pdTRUE)break;auto& slot=legacySlots[i];
   processingSlot=&slot;processingCaptured=false;
   if(wifi_scan_obj.scanning()&&slot.callback==legacyCallback){
    // Ordinary beacon sniffing previously printed APs without registering them.
@@ -617,7 +644,7 @@ void execute(){
  if(captureEnabled&&!wifi_scan_obj.scanning()){captureEnabled=false;captureEnding=true;notifyTransport();}
  if(transfer.active){if(control<0||ep[control].mode!=BINARY_ACTIVE)closeFile();else pumpFile();}
 }
-void idle(){if(ready){if(uxQueueMessagesWaiting(legacyReady)||uxQueueMessagesWaiting(requests)||uxQueueMessagesWaiting(urgentRequests)){taskYIELD();return;}ulTaskNotifyTake(pdTRUE,pdMS_TO_TICKS(transfer.active?1:10));}else delay(10);}
+void idle(){if(ready){if(uxQueueMessagesWaiting(legacyReady)||uxQueueMessagesWaiting(requests)||uxQueueMessagesWaiting(urgentRequests)){if(passive_survey::active())vTaskDelay(1);else taskYIELD();return;}uint32_t wait=passive_survey::active()?passive_survey::waitMs(millis()):transfer.active?1:10;if(wait)ulTaskNotifyTake(pdTRUE,pdMS_TO_TICKS(wait));else vTaskDelay(1);}else delay(10);}
 void setLegacyCallback(wifi_promiscuous_cb_t cb){legacyCallback=cb;if(!ready)return;uint16_t i;while(xQueueReceive(legacyReady,&i,0)==pdTRUE)xQueueSend(legacyFree,&i,0);}
 void receive(void* packet,wifi_promiscuous_pkt_type_t type){
  if(!ready){if(legacyCallback)legacyCallback(packet,type);return;}

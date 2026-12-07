@@ -1,5 +1,6 @@
 #include "HostConnection.h"
 #include "LedInterface.h"
+#include "PassiveSurvey.h"
 #ifdef HAS_T_DONGLE_LED
   #include "TDongleBus.h"
 #endif
@@ -41,8 +42,18 @@ void LedInterface::RunSetup() {
 }
 
 void LedInterface::main(uint32_t currentTime) {
+#if defined(MARAUDER_WAVESHARE_C5_RGB)
+  uint8_t red=0,green=0,blue=0;
+  if(passive_survey::indicator(red,green,blue)){
+    this->setColor(red,green,blue);return;
+  }
+#endif
+  if(hostConnectionFlash.active){
+    if(hostConnectionFlash.finished(currentTime,current_mode==MODE_OFF,settings_obj.loadSetting<bool>("EnableLED")))cancelHostConnectionFeedback();
+    else return;
+  }
 #if defined(MARAUDER_XIAO_C5) || defined(MARAUDER_WAVESHARE_C5_RGB)
-  // Idle status follows the actual protocol session; no extra serial polling.
+  // The negotiated-session flash is handled first, then standalone RGB idle is off.
   if (current_mode == MODE_OFF) {
     cancelHostConnectionFeedback();
     const bool enabled = settings_obj.loadSetting<bool>("EnableLED");
@@ -50,16 +61,11 @@ void LedInterface::main(uint32_t currentTime) {
     const bool lit = enabled && (host_connection::active() || (currentTime % 2000U < 1000U));
     digitalWrite(LED_BUILTIN, lit ? LOW : HIGH);
 #else
-    const bool lit = enabled && host_connection::active();
-    this->setColor(lit ? 255 : 0, lit ? 255 : 0, lit ? 255 : 0);
+    this->setColor(0, 0, 0);
 #endif
     return;
   }
 #endif
-  if(hostConnectionFlash.active){
-    if(hostConnectionFlash.finished(currentTime,current_mode==MODE_OFF,settings_obj.loadSetting<bool>("EnableLED")))cancelHostConnectionFeedback();
-    else return;
-  }
   uint8_t mode_to_render = settings_obj.loadSetting<bool>("EnableLED")
                              ? this->current_mode : MODE_OFF;
 
@@ -94,6 +100,7 @@ void LedInterface::main(uint32_t currentTime) {
 
 void LedInterface::setMode(uint8_t new_mode) {
   cancelHostConnectionFeedback();
+  if(current_mode!=new_mode)lastRgbColor=0xffffffff;
   this->current_mode = new_mode;
 }
 
@@ -101,6 +108,7 @@ void LedInterface::hostConnectionFeedback() {
 #if defined(MARAUDER_WAVESHARE_C5_RGB) && defined(HAS_NEOPIXEL_LED)
   if(!hostConnectionFlash.start(millis(),current_mode==MODE_OFF&&strip.getPixelColor(0)==0,settings_obj.loadSetting<bool>("EnableLED")))return;
   hostConnectionBrightness=strip.getBrightness();
+  lastRgbColor=0xffffffff;
   strip.setBrightness(128);strip.setPixelColor(0,strip.Color(255,255,255));strip.show();
 #elif defined(HAS_STATUS_LED)
   if(hostConnectionFlash.start(millis(),current_mode==MODE_OFF && digitalRead(LED_BUILTIN)==HIGH,settings_obj.loadSetting<bool>("EnableLED")))digitalWrite(LED_BUILTIN,LOW);
@@ -111,6 +119,7 @@ void LedInterface::cancelHostConnectionFeedback() {
 #if defined(MARAUDER_WAVESHARE_C5_RGB) && defined(HAS_NEOPIXEL_LED)
   if(!hostConnectionFlash.active)return;
   hostConnectionFlash.active=false;
+  lastRgbColor=0xffffffff;
   strip.setPixelColor(0,0);strip.setBrightness(hostConnectionBrightness);strip.show();
 #elif defined(HAS_STATUS_LED)
   if(!hostConnectionFlash.active)return;
@@ -134,6 +143,16 @@ void LedInterface::refresh() {
 
 void LedInterface::setColor(int r, int g, int b) {
   cancelHostConnectionFeedback();
+#if defined(MARAUDER_WAVESHARE_C5_RGB)
+  uint8_t red=0,green=0,blue=0;
+  if(passive_survey::indicator(red,green,blue)){
+    const bool enabled=settings_obj.loadSetting<bool>("EnableLED");
+    r=enabled?red:0;g=enabled?green:0;b=enabled?blue:0;
+  }
+  const uint32_t color=(uint32_t(r)<<16)|(uint32_t(g)<<8)|uint32_t(b);
+  if(lastRgbColor==color&&lastRgbBrightness==strip.getBrightness())return;
+  lastRgbColor=color;lastRgbBrightness=strip.getBrightness();
+#endif
   #ifdef HAS_STATUS_LED
     digitalWrite(LED_BUILTIN, (r || g || b) ? LOW : HIGH);
   #endif

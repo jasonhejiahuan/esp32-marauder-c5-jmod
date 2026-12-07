@@ -17,6 +17,7 @@ String readLegacyInput(size_t limit,uint32_t timeout);
 String readLegacyBytes(size_t length,uint32_t timeout,const String& readyLine);
 void begin();void execute();void idle();
 bool initialized();bool active();bool capturing();bool serviceBusy();
+uint32_t sessionId();
 void discovery(const char* transaction);
 void capture(void* packet,wifi_promiscuous_pkt_type_t type);
 void captureAccepted(const wifi_promiscuous_pkt_t* packet);

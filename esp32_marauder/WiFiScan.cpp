@@ -12613,8 +12613,10 @@ void WiFiScan::runFoxHunt(uint32_t currentTime) {
 }
 
 // Function for updating scan status
+#include "PassiveSurvey.h"
 void WiFiScan::main(uint32_t currentTime)
 {
+  if(passive_survey::tick(currentTime))return;
 #ifdef HAS_CSI_MOTION
   if(csi_motion_obj.active()){csi_motion_obj.main(currentTime);return;}
 #endif

@@ -1,3 +1,4 @@
+#include "PassiveSurvey.h"
 #include "HostConnection.h"
 #include "DeviceObservability.h"
 #if defined(MARAUDER_C5)
@@ -81,8 +82,8 @@ void report(const char* transaction) {
  char temperature[20]="null";if(isfinite(temp))snprintf(temperature,sizeof(temperature),"%.1f",temp);
  esp_chip_info_t chip;esp_chip_info(&chip);
  const esp_partition_t* app=esp_ota_get_running_partition();
- host_connection::console().printf("@DEVICE:{\"v\":1,\"tx\":\"%s\",\"uptime_ms\":%llu,\"temperature_c\":%s,\"cpu_mhz\":%u,\"cores\":%u,\"revision\":%u,\"reset_reason\":%u,\"heap_total\":%u,\"heap_free\":%u,\"heap_min\":%u,\"heap_largest\":%u,\"psram_total\":%u,\"psram_free\":%u,\"flash_physical\":%u,\"flash_window\":%u,\"app_size\":%u,\"app_slot\":%u,\"storage_total\":%u,\"storage_used\":%u,\"settings_total\":%u,\"settings_used\":%u,\"wifi_mode\":%u,\"ble_active\":%s,\"radios\":[\"wifi6-dual-band\",\"ble\",\"802.15.4\"]}\n",
- transaction,(unsigned long long)(esp_timer_get_time()/1000),temperature,getCpuFrequencyMhz(),chip.cores,chip.revision,esp_reset_reason(),ESP.getHeapSize(),ESP.getFreeHeap(),ESP.getMinFreeHeap(),ESP.getMaxAllocHeap(),ESP.getPsramSize(),ESP.getFreePsram(),physicalBytes,flashWindow,appBytes,app?app->size:0,(unsigned)storageTotalBytes(),(unsigned)storageUsedBytes(),(unsigned)SPIFFS.totalBytes(),(unsigned)SPIFFS.usedBytes(),wifi_scan_obj.currentScanMode,active.load()?"true":"false");kick();
+ host_connection::console().printf("@DEVICE:{\"v\":1,\"tx\":\"%s\",\"uptime_ms\":%llu,\"temperature_c\":%s,\"cpu_mhz\":%u,\"cores\":%u,\"revision\":%u,\"reset_reason\":%u,\"heap_total\":%u,\"heap_free\":%u,\"heap_min\":%u,\"heap_largest\":%u,\"psram_total\":%u,\"psram_free\":%u,\"flash_physical\":%u,\"flash_window\":%u,\"app_size\":%u,\"app_slot\":%u,\"storage_total\":%u,\"storage_used\":%u,\"settings_total\":%u,\"settings_used\":%u,\"wifi_mode\":%u,\"ble_active\":%s,\"work_mode\":\"%s\",\"work_role\":\"%s\",\"radios\":[\"wifi6-dual-band\",\"ble\",\"802.15.4\"]}\n",
+ transaction,(unsigned long long)(esp_timer_get_time()/1000),temperature,getCpuFrequencyMhz(),chip.cores,chip.revision,esp_reset_reason(),ESP.getHeapSize(),ESP.getFreeHeap(),ESP.getMinFreeHeap(),ESP.getMaxAllocHeap(),ESP.getPsramSize(),ESP.getFreePsram(),physicalBytes,flashWindow,appBytes,app?app->size:0,(unsigned)storageTotalBytes(),(unsigned)storageUsedBytes(),(unsigned)SPIFFS.totalBytes(),(unsigned)SPIFFS.usedBytes(),wifi_scan_obj.currentScanMode,active.load()?"true":"false",passive_survey::workMode(),passive_survey::roleName());kick();
 }
 void stop() {
  if(!active.exchange(false))return;

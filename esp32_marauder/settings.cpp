@@ -106,9 +106,9 @@ void Settings::_buildCache() {
 
 String Settings::getSettingsString() { return this->json_settings_string; }
 
-#if defined(MARAUDER_XIAO_C5) && defined(MARAUDER_INTERNAL_STORAGE)
+#if defined(MARAUDER_C5) && (defined(MARAUDER_WAVESHARE_C5_RGB) || defined(MARAUDER_XIAO_C5)) && defined(MARAUDER_INTERNAL_STORAGE)
 #include <esp_partition.h>
-static bool initializeBlankXiaoSettings() {
+static bool initializeBlankSettings() {
   const auto* part = esp_partition_find_first(ESP_PARTITION_TYPE_DATA, ESP_PARTITION_SUBTYPE_DATA_SPIFFS, "spiffs");
   if (!part || part->address != MARAUDER_SETTINGS_OFFSET || part->size != MARAUDER_SETTINGS_SIZE) return false;
   uint8_t block[1024];
@@ -122,18 +122,13 @@ static bool initializeBlankXiaoSettings() {
 #endif
 
 bool Settings::begin() {
-  #if defined(MARAUDER_XIAO_C5) && defined(MARAUDER_INTERNAL_STORAGE)
+  #if defined(MARAUDER_C5) && (defined(MARAUDER_WAVESHARE_C5_RGB) || defined(MARAUDER_XIAO_C5)) && defined(MARAUDER_INTERNAL_STORAGE)
   // Only a positively verified blank settings partition may be formatted.
   if (!SPIFFS.begin(false)) {
-    if (!initializeBlankXiaoSettings() || !SPIFFS.begin(false)) return false;
+    if (!initializeBlankSettings() || !SPIFFS.begin(false)) return false;
   }
   #else
-  #if defined(MARAUDER_C5) && (defined(MARAUDER_WAVESHARE_C5_RGB) || defined(MARAUDER_XIAO_C5)) && defined(MARAUDER_INTERNAL_STORAGE)
-  // Configuration is migrated explicitly; a mount failure must never erase it.
-  if (!SPIFFS.begin(false)) {
-  #else
   if (!SPIFFS.begin(FORMAT_SPIFFS_IF_FAILED)) {
-  #endif
     return false;
   }
   #endif

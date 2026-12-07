@@ -9,14 +9,27 @@
 #include <freertos/FreeRTOS.h>
 #include <freertos/queue.h>
 #include <atomic>
+#include <esp_timer.h>
 #if ARDUINO_USB_CDC_ON_BOOT && ARDUINO_USB_MODE
 #include "hal/usb_serial_jtag_ll.h"
 #endif
 namespace combined {
 namespace {
 constexpr size_t CAPACITY=1024, PROBES=32;
-struct Entry {discovery::Observation item;uint32_t count,last,sent,registeredAt;int8_t rssi;uint8_t channel;bool used,dirty,registered;};
+struct Entry {discovery::Observation item;uint32_t count,last,sent,registeredAt,due;int8_t rssi;uint8_t channel;bool used,dirty,registered,queued;};
 Entry* table=nullptr;
+uint16_t* pending=nullptr;size_t pendingCount=0;
+bool earlier(uint16_t a,uint16_t b){return int32_t(table[a].due-table[b].due)<0;}
+void schedule(uint16_t index,uint32_t now){
+  auto& e=table[index];if(e.queued)return;e.queued=true;e.due=e.sent?e.sent+1000:now;
+  size_t at=pendingCount++;pending[at]=index;
+  while(at){size_t parent=(at-1)/2;if(!earlier(pending[at],pending[parent]))break;std::swap(pending[at],pending[parent]);at=parent;}
+}
+uint16_t popPending(){
+  uint16_t result=pending[0];pending[0]=pending[--pendingCount];size_t at=0;
+  while(2*at+1<pendingCount){size_t child=2*at+1;if(child+1<pendingCount&&earlier(pending[child+1],pending[child]))++child;if(!earlier(pending[child],pending[at]))break;std::swap(pending[child],pending[at]);at=child;}
+  table[result].queued=false;return result;
+}
 struct Packet {discovery::Observation item;uint32_t at;int8_t rssi;uint8_t channel;};
 QueueHandle_t queue=nullptr;
 std::atomic<uint32_t> queueDrops{0};
@@ -28,11 +41,12 @@ void mac(char* out,const uint8_t* p){snprintf(out,18,"%02x:%02x:%02x:%02x:%02x:%
 }
 bool begin() {
   if(!table)table=static_cast<Entry*>(heap_caps_calloc(CAPACITY,sizeof(Entry),MALLOC_CAP_SPIRAM|MALLOC_CAP_8BIT));
+  if(!pending)pending=static_cast<uint16_t*>(heap_caps_malloc(CAPACITY*sizeof(uint16_t),MALLOC_CAP_SPIRAM|MALLOC_CAP_8BIT));
   if(!queue)queue=xQueueCreate(128,sizeof(Packet));
-  if(!table||!queue)return false;
+  if(!table||!pending||!queue)return false;
   xQueueReset(queue);queueDrops.store(0);
 
-  memset(table,0,CAPACITY*sizeof(Entry));cursor=0;lastPump=lastStatus=0;beacons=frames=overflow=registryErrors=0;running=true;return true;
+  memset(table,0,CAPACITY*sizeof(Entry));pendingCount=0;cursor=0;lastPump=lastStatus=0;beacons=frames=overflow=registryErrors=0;running=true;return true;
 }
 void receive(void* buf,wifi_promiscuous_pkt_type_t type) {
   if(!running || (type!=WIFI_PKT_MGMT && type!=WIFI_PKT_DATA))return;
@@ -45,9 +59,9 @@ void receive(void* buf,wifi_promiscuous_pkt_type_t type) {
 }
 
 void pump(uint32_t now) {
-  if(!running || uint32_t(now-lastPump)<20)return;lastPump=now;
+  if(!running)return;lastPump=now;const int64_t started=esp_timer_get_time();
   Packet packet{};
-  for(unsigned drain=0;drain<128 && xQueueReceive(queue,&packet,0)==pdTRUE;drain++) {
+  for(unsigned drain=0;drain<32 && (drain==0||esp_timer_get_time()-started<1000) && xQueueReceive(queue,&packet,0)==pdTRUE;drain++) {
     const auto& o=packet.item;
     if(o.kind=='a')++beacons;else ++frames;
     size_t h=hash(o);Entry* entry=nullptr;
@@ -67,6 +81,7 @@ void pump(uint32_t now) {
       }
       #endif
       entry->item=o;++entry->count;entry->last=packet.at;entry->rssi=packet.rssi;entry->channel=packet.channel;entry->used=entry->dirty=true;
+    schedule(uint16_t(entry-table),now);
     }
     else ++overflow;
   }
@@ -81,12 +96,10 @@ void pump(uint32_t now) {
     }
   #endif
   // No serial I/O or allocation in the Wi-Fi callback. Bound main-loop work.
-  for(size_t checked=0,emitted=0;checked<CAPACITY && emitted<4;checked++) {
+  for(size_t emitted=0;pendingCount && emitted<4;) {
     if(host_connection::console().availableForWrite()<256)break;
-    const size_t i=cursor;cursor=(cursor+1)&(CAPACITY-1);Entry copy{};bool ready=false;
-    Entry& e=table[i];
-    if(e.used&&e.dirty&&(!e.sent||uint32_t(now-e.sent)>=1000)){copy=e;e.dirty=false;e.sent=now;ready=true;}
-    if(!ready)continue;
+    if(int32_t(now-table[pending[0]].due)<0)break;
+    Entry& e=table[popPending()];Entry copy=e;e.dirty=false;e.sent=now;
     char line[256],addr[18],ap[18],ssid[65];mac(addr,copy.item.mac);mac(ap,copy.item.ap);
     for(unsigned j=0;j<copy.item.ssidLen;j++)snprintf(ssid+j*2,3,"%02x",copy.item.ssid[j]);ssid[copy.item.ssidLen*2]=0;
     int n;
@@ -99,6 +112,13 @@ void pump(uint32_t now) {
     uint32_t b=beacons,f=frames,d=overflow+queueDrops.load(std::memory_order_relaxed);
     host_connection::console().printf("@DISC:{\"k\":\"status\",\"beacons\":%lu,\"data\":%lu,\"overflow\":%lu,\"registry_errors\":%lu}\n",(unsigned long)b,(unsigned long)f,(unsigned long)d,(unsigned long)registryErrors);lastStatus=now;
   }
+}
+uint32_t waitMs(uint32_t now,uint32_t maximum){
+  if(!running)return maximum;
+  if(uxQueueMessagesWaiting(queue))return 0;
+  if(pendingCount){int32_t remaining=int32_t(table[pending[0]].due-now);maximum=remaining<=0?std::min<uint32_t>(maximum,host_connection::console().availableForWrite()<256?2:0):std::min(maximum,uint32_t(remaining));}
+  int32_t statusRemaining=int32_t(lastStatus+1000-now);
+  return statusRemaining<=0?std::min<uint32_t>(maximum,host_connection::console().availableForWrite()<160?2:0):std::min(maximum,uint32_t(statusRemaining));
 }
 void end(){
   running=false;
