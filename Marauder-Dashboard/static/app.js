@@ -254,7 +254,7 @@ function download(name,content,type){const url=URL.createObjectURL(new Blob([con
 $('connect').addEventListener('click',()=>window.MarauderArray?.headerAction(data));
 $('disconnect-devices').addEventListener('click',()=>act('connections',{operation:'disconnect'}));
 $('start').addEventListener('click',()=>act('command',{command:(data?.state.array?.enabled?data.state.array.wanted:data?.state.manual||['scanall','sniffbeacon','scancombined'].includes(data?.state.mode))?'stopscan':$('mode').value,duration:Number($('duration').value)}));
-const completion=new CommandCompletion($('command'),$('command-suggestions'),()=>window.MarauderConsole?.help(data)||[...(data?.state.command_help||[]),'array status|stop|disable|retry|help',...['scanap','scanall','scancombined','sniffbeacon','sniffprobe','sniffdeauth','sniffraw'].map(n=>n+' --array auto|manual [--members <ID,ID>] [--channels <channels>] [--assign <ID=channels>] [--dwell-ms <ms>] [--duration <seconds>]')]);
+const completion=new CommandCompletion($('command'),$('command-suggestions'),()=>window.MarauderConsole?.help(data)||[...(data?.state.command_help||[]),...arrayCommandHelp()]);
 $('command-form').addEventListener('submit',async e=>{e.preventDefault();const cmd=$('command').value.trim();if(!cmd)return;completion.hide();if(window.MarauderConsole)await window.MarauderConsole.send(cmd);else{await act('console',{command:cmd});$('command').value='';}});
 $('search').addEventListener('input',renderNetworks);$('band').addEventListener('change',renderNetworks);
 $('top-networks').addEventListener('click',e=>{const row=e.target.closest('[data-bssid]');if(row){$('search').value=row.dataset.bssid;changeView('networks');const el=$('network-list').querySelector('details');if(el)el.open=true;}});

@@ -19,7 +19,7 @@ int main(){
   PassiveScanPlan plan;assert(plan.decode(data,w.n));assert(plan.role()==1);
   for(size_t n=0;n<w.n;n++)assert(!plan.decode(data,n));
   data[w.n]=0;assert(!plan.decode(data,w.n+1));
-  for(unsigned m=0;m<256;m++){data[4]=m;assert(plan.decode(data,w.n)==(m==1||m==2||m==3||m==4||m==10||m==11||m==12));}
+  for(unsigned m=0;m<256;m++){data[4]=m;assert(plan.decode(data,w.n)==(m>=1&&m<=12));}
   data[4]=11;data[9]=1;assert(!plan.decode(data,w.n));data[9]=36;
   data[10]=68;assert(!plan.decode(data,w.n));data[10]=149;
   put16(data+5,0);assert(!plan.decode(data,w.n));put16(data+5,5001);assert(!plan.decode(data,w.n));

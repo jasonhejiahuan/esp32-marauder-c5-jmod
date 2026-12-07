@@ -111,6 +111,12 @@ const COMMAND_NOTES=Object.freeze({
  "brightness -s": "设置屏幕背光等级",
  "brightness -c": "循环屏幕背光等级"
 });
+// Same native receive commands as one board. The coordinator splits 2.4 / 5 GHz when unassigned.
+const ARRAY_NATIVE_MODES=['scanap','scanall','scancombined','sniffbeacon','sniffprobe','sniffdeauth','sniffraw','sniffpmkid','sniffsae','sniffpwn','sniffpinescan','sniffmultissid'];
+function arrayCommandHelp(){
+ const tail=' --array auto|manual [--members <ID,ID>] [--channels <channels>] [--assign <ID=channels>] [--dwell-ms <ms>] [--duration <seconds>]';
+ return ['array status|stop|disable|retry|help',...ARRAY_NATIVE_MODES.map(name=>(name==='sniffpmkid'?name+' [-c <channel>]':name)+tail)];
+}
 // Exact translations of descriptions observed in device help; changed wording remains authoritative.
 const HELP_NOTE_TRANSLATIONS=Object.freeze({
  'copy SPIFFS to /spiffs on SD':'备份 SPIFFS 到 SD 卡',

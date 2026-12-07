@@ -669,7 +669,7 @@ class Bridge:
     def apply_observed_mode(self,sample):
         with self.model.lock:
             native=sample['wifi_mode']
-            mode={0:'idle',101:'idle',1:'sniffprobe',2:'sniffbeacon',5:'sniffdeauth',6:'scanap',25:'sniffraw',49:'scanall',89:'scancombined',90:'csimotion'}.get(native,'native #'+str(native))
+            mode={0:'idle',101:'idle',1:'sniffprobe',2:'sniffbeacon',3:'sniffpwn',4:'sniffpmkid',5:'sniffdeauth',6:'scanap',25:'sniffraw',49:'scanall',50:'sniffpinescan',51:'sniffmultissid',77:'sniffsae',89:'scancombined',90:'csimotion'}.get(native,'native #'+str(native))
             mode='bleobserve' if sample['ble_active'] else mode
             survey=self.model.state.get('work_state') or {}
             self.model.state['work_mode']=mode

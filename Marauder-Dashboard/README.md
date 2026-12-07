@@ -4,7 +4,7 @@ JASON Studio · 为 Waveshare ESP32-C5-WIFI6-KIT-N32R8-U 和 Seeed Studio XIAO E
 
 Waveshare 支持原生 USB 和可选 UART 双线连接；XIAO 只使用一个原生 USB 端点，不进行 UART 高波特率协商。两种板型按各自构建标识核验，不能混刷更新包。
 
-**JMOD 2.7.2 被动多板协同**：将 1–4 块 C5 分别通过原生 USB 接入 Mac，在独立的「设备协同」页选择成员、信道和接收模式。双板优先分担 2.4 / 5 GHz；单板接管全部所选信道。已选成员热插拔后自动核对身份并重新分配，界面显示配置进度、实际模式、角色和错误。支持 `scanap`、`scancombined`、`scanall`、`sniffbeacon`、`sniffprobe`、`sniffdeauth`（仅接收）和 `sniffraw`；停用协同后保留每块板的连接并恢复独立控制。详见 [配置、协议和工作假设](docs/passive-array.md)。
+**JMOD 2.7.3 被动多板协同**：将 1–4 块 C5 分别通过原生 USB 接入 Mac。协同控制台使用与单板相同的接收命令：`scanap`、`scanall`、`scancombined`、`sniffbeacon`、`sniffprobe`、`sniffdeauth`（仅接收）、`sniffraw`、`sniffpmkid`（仅被动，可加 `-c`）、`sniffsae`、`sniffpwn`、`sniffpinescan`、`sniffmultissid`。未手动分工时，信道表若同时包含 2.4 GHz 和 5 GHz，两块板各守一个频段。停用协同后保留每块板的连接并恢复独立控制。详见 [配置、协议和工作假设](docs/passive-array.md)。新的监听模式需要 2.7.3 固件；2.7.2 仍可使用原先的七种接收命令。
 
 ## 使用
 

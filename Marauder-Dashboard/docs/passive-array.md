@@ -1,4 +1,4 @@
-# Passive USB array · jmod 2.7.2
+# Passive USB array · jmod 2.7.3
 
 The Mac coordinates 1–4 selected C5 devices. Each physical device has one
 endpoint owner and executes its complete receive-only channel plan locally.
@@ -8,9 +8,12 @@ Waveshare and XIAO retain separate firmware profiles and partition layouts.
 ## Supported native operations
 
 `scanap`, `scancombined`, `scanall`, `sniffbeacon`, `sniffprobe`, `sniffdeauth` (receive only),
-and `sniffraw` work through the array controls. When array management is enabled,
-the same commands in the existing dashboard/console route to the coordinator;
-`stopscan` stops the whole array. Other operational commands require disabling
+`sniffraw`, `sniffpmkid` (passive; `-c` only), `sniffsae`, `sniffpwn`, `sniffpinescan`, and `sniffmultissid`
+use the same words as a single board. When array management is enabled,
+the same commands in the cooperation console route to the coordinator;
+`stopscan` stops the whole array. Without `--assign`, the Mac splits the current channel list automatically.
+If that list contains both 2.4 GHz and 5 GHz, two boards each stay on one band instead of hopping between them.
+`sniffpmkid -d` and `-l` stay on a single board. Other operational commands require disabling
 array management and selecting an individual board. Observation selection indices
 are never copied between devices. The existing network tables aggregate AP/STA
 identities, retaining source IDs; counts are observations, not distinct air packets.
